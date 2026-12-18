@@ -1,5 +1,7 @@
 # Advanced RAG Chatbot (LangGraph · multi-provider · streaming · MCP)
 
+[![Tests](https://github.com/teja2704/Advanced-Rag/actions/workflows/tests.yml/badge.svg)](https://github.com/teja2704/Advanced-Rag/actions/workflows/tests.yml)
+
 Upload PDFs (including **scanned** ones), Word files, text, Markdown or images, then ask questions. Answers stream in live
 with **numbered citations** (file, page, heading). Switch between **Ollama, Google Gemini, Hugging Face, Groq,
 OpenRouter, any OpenAI-compatible server, or Claude** from the UI, per question. Python 3.10+ (OCR extras: 3.9 to 3.12).
@@ -175,6 +177,18 @@ These endpoints are useful when the UI is unavailable or when you are integratin
 | `GET /api/graph` | Get the live Mermaid graph generated from LangGraph. |
 
 With Python, documents and indexes are stored under `data/`. With Docker Compose, they live in the `app_data` volume; the Ollama model and embedding cache use separate volumes. Back up `data/` or the Docker volumes if you need to preserve them.
+
+### Tests and continuous integration
+
+Run the full suite locally, including the scanned-document OCR tests:
+
+```bash
+python -m pip install -r requirements.txt -r requirements-ocr.txt
+python -m pytest -q
+```
+
+GitHub Actions runs the same command on pushes, pull requests, and manual runs using Python 3.11. The tests use a
+temporary data directory and do not need provider API keys or a live Ollama server.
 
 ### 8. Measure retrieval quality (optional)
 
