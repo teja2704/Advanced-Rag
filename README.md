@@ -145,6 +145,22 @@ View app logs with `docker compose logs -f app`. Stop the containers with `docke
 
 Compose binds the app and Ollama ports to localhost. They are not directly exposed to other devices or the public internet. For a public deployment, use an HTTPS reverse proxy, configure hashed `USERS`, set a persistent `SECRET_KEY`, and set `COOKIE_SECURE=true`.
 
+### Public VPS deployment with HTTPS
+
+The production Compose file keeps the app and Ollama off public host ports. Caddy publishes ports 80 and 443, obtains the HTTPS certificate for `DOMAIN`, and proxies requests to the app. Login and secure cookies are required by this configuration.
+
+1. Point a DNS `A` or `AAAA` record for your domain to the server. Allow inbound TCP ports 80 and 443; allow UDP 443 for HTTP/3 if desired.
+2. Copy `.env.production.example` to `.env.production` on the server. Set `DOMAIN`, your provider key, and a user password hash. Generate the hash with `python -m app.auth hash admin`; generate `SECRET_KEY` with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Keep `.env.production` private and out of Git.
+3. From the repository directory, build and start the stack:
+
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.production.yml up -d --build
+   ```
+
+4. Open `https://<your-domain>` and sign in with the account whose hash you configured. Check startup with `docker compose --env-file .env.production -f docker-compose.production.yml logs -f caddy app`.
+
+The app data, embedding cache, and Caddy certificate state use named Docker volumes and survive container recreation. Back up the `app_data` and `caddy_data` volumes. To enable local Ollama, add `--profile local-llm` to the Compose command; this starts Ollama and downloads the configured `OLLAMA_MODEL`. The hosted provider remains the default unless changed in `.env.production`.
+
 ### 4. Open the chat page
 
 Open [http://localhost:8000](http://localhost:8000). The page loads the configured providers and your indexed documents. If login is enabled, sign in first; see [Login](#login-optional). The app creates its data directory automatically.

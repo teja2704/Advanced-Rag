@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
 
 # Runtime data, indexes, uploaded files, backups, and generated secret
 data/*

@@ -1,0 +1,65 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - path: .env.production
+        required: false
+    environment:
+      DATA_DIR: /app/data
+      DEFAULT_PROVIDER: ${DEFAULT_PROVIDER:-gemini}
+      OLLAMA_BASE_URL: http://ollama:11434/v1
+      USERS: ${USERS:?Set USERS to at least one password hash in .env.production}
+      SECRET_KEY: ${SECRET_KEY:?Set a stable SECRET_KEY in .env.production}
+      COOKIE_SECURE: "true"
+      ALLOW_PLAINTEXT_PASSWORDS: "false"
+    volumes:
+      - app_data:/app/data
+      - cache:/home/app/.cache
+    expose:
+      - "8000"
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN to a DNS name pointing to this server}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+  ollama:
+    image: ollama/ollama
+    profiles: ["local-llm"]
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+    expose:
+      - "11434"
+
+  ollama-init:
+    image: ollama/ollama
+    profiles: ["local-llm"]
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull ${OLLAMA_MODEL:-llama3.2}"]
+    restart: "no"
+
+volumes:
+  app_data:
+  cache:
+  caddy_data:
+  caddy_config:
+  ollama:
