@@ -61,26 +61,139 @@ the runtime endpoint is the source for the current node and edge structure.
 | Users | Optional login. Every chunk is tagged with its owner and **every query is filtered by owner inside the database**, so users cannot see each other's documents. |
 | Languages | Set `EMBEDDING_MODEL` to a multilingual model for non-English documents. |
 
-## Quick start (Docker, free local model)
+## Step-by-step: get your first grounded answer
 
-```bash
-docker compose up -d --build        # also downloads the Ollama model automatically (first time takes a few minutes)
+This walkthrough takes you from a fresh checkout to an answer with document citations. Use either the Python path or the Docker path; both open the same web interface.
+
+### 1. Clone the repository
+
+```powershell
+git clone https://github.com/teja2704/Advanced-Rag.git
+Set-Location Advanced-Rag
 ```
-Create `.env` from `.env.example` only if `.env` does not already exist. Keep your existing `.env` so its API keys
-and local settings are preserved.
-Open http://localhost:8000. Watch the model download with `docker compose logs -f ollama-init`.
-Data lives in Docker volumes (`app_data`), so it survives restarts and rebuilds.
 
-## Quick start (no Docker)
+Run the commands below from the repository root. Python 3.11 is a good default. The main app supports Python 3.10 and newer; the optional OCR packages support Python 3.9 through 3.12.
 
-```bash
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+### 2. Create your local configuration
+
+If you do not already have a `.env`, copy the example and edit it:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
+```
+
+For Gemini, set these entries in `.env`:
+
+```dotenv
+DEFAULT_PROVIDER=gemini
+GEMINI_API_KEY=your-key-from-google-ai-studio
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+Replace the placeholder with your own key. Keep `.env` private; it is ignored by Git. The app reads provider settings at startup, so restart it after changing `.env`. To use a different provider, choose its name for `DEFAULT_PROVIDER` and add that provider's key as described in the [Providers](#providers) table. You can also switch providers in the UI for each question.
+
+### 3A. Run with Python
+
+Create a virtual environment and install the app:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 pip install -r requirements.txt
-pip install -r requirements-ocr.txt                      # optional: scanned PDFs and images
-ollama pull llama3.2                                     # if using Ollama
+```
+
+OCR support is optional for ordinary text PDFs, Word, text, and Markdown files. Install it if you need OCR for scanned PDF pages or images:
+
+```powershell
+pip install -r requirements-ocr.txt
+```
+
+If you choose Ollama, install and start Ollama separately, then download the default model once:
+
+```powershell
+ollama pull llama3.2
+```
+
+Start the web app from the repository root:
+
+```powershell
 uvicorn app.main:app --reload
 ```
-Create `.env` from `.env.example` only when no `.env` exists; preserve existing keys and settings.
+
+### 3B. Or run with Docker Compose
+
+Docker Desktop with Compose is required. Create `.env` first if you need to configure Gemini or another hosted provider.
+
+For the default local Ollama setup, Compose starts the app and Ollama and downloads `llama3.2` on first run:
+
+```powershell
+docker compose up -d --build
+docker compose logs -f ollama-init
+```
+
+For a hosted provider such as Gemini, you can start only the app container and skip the Ollama download:
+
+```powershell
+docker compose up -d --build --no-deps app
+```
+
+View app logs with `docker compose logs -f app`. Stop the containers with `docker compose down`; the named data volumes remain available for the next start. Docker installs the OCR dependencies in the image. GPU access is optional; Ollama can run on CPU, though local model speed depends on your hardware.
+
+### 4. Open the chat page
+
+Open [http://localhost:8000](http://localhost:8000). The page loads the configured providers and your indexed documents. If login is enabled, sign in first; see [Login](#login-optional). The app creates its data directory automatically.
+
+### 5. Upload documents
+
+Use **Upload** to add a PDF, DOCX, TXT, Markdown, PNG, JPG, or JPEG file. The app extracts the text, splits it into chunks, and indexes each chunk for semantic and keyword search. Uploads are indexed before the UI reports success; large PDFs and scans may take a while.
+
+For scanned PDF pages and images, keep `OCR_ENABLED=true` and install `requirements-ocr.txt` when running with Python. OCR is included in the Docker image. PDF pages with fewer than `OCR_MIN_CHARS` characters are sent through OCR; the default threshold is 25 characters.
+
+The document list appears below the upload control. Tick one or more documents to restrict a question to those files. If none are ticked, search uses all documents available to the current user.
+
+### 6. Ask a question and check its sources
+
+Choose a provider from the model selector. Leave the model field blank to use that provider's configured default, or enter a model name to override it for this question. Ask about the uploaded material. Answers stream into the chat and show numbered source references; expand **Sources** to see the file, page, and heading associated with each reference.
+
+Follow-up questions include recent conversation history. The retrieval pipeline searches only the current user's documents, reranks the matches, and asks the model to answer from the retrieved passages. When evidence is too weak, the app may try one expanded query and then return an insufficient-information response.
+
+### 7. Check the service and inspect the live graph
+
+These endpoints are useful when the UI is unavailable or when you are integrating another client:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/health` | Check that the app is running. |
+| `GET /api/providers` | See provider configuration and defaults. |
+| `POST /api/upload` | Upload a file as multipart form data using the `file` field. |
+| `GET /api/documents` | List documents visible to the current user. |
+| `POST /api/chat` | Get a complete answer as JSON. Accepts `message`, optional `history`, `provider`, `model`, and `sources`. |
+| `POST /api/chat/stream` | Stream answer events using Server-Sent Events. Accepts the same fields as `/api/chat`. |
+| `DELETE /api/documents/{name}` | Remove a document and its indexed chunks. |
+| `GET /api/graph` | Get the live Mermaid graph generated from LangGraph. |
+
+With Python, documents and indexes are stored under `data/`. With Docker Compose, they live in the `app_data` volume; the Ollama model and embedding cache use separate volumes. Back up `data/` or the Docker volumes if you need to preserve them.
+
+### 8. Measure retrieval quality (optional)
+
+After uploading the documents you want to evaluate, copy the example question file and replace its sample questions with questions based on your documents:
+
+```powershell
+Copy-Item evaluation\questions.example.json evaluation\questions.json
+python -m evaluation.run_eval evaluation/questions.json
+python -m evaluation.run_answer_eval evaluation/questions.json --provider gemini
+```
+
+The retrieval evaluation compares dense, BM25, hybrid, and hybrid-plus-reranking modes. The answer evaluation checks citations, source hits, refusals, and answer quality. See [Tune and verify with your own questions](#tune-and-verify-with-your-own-questions) for the question format and options. `evaluation/questions.json` is ignored by Git so private evaluation questions are not accidentally committed.
+
+### Common first-run fixes
+
+- **A provider says it is not configured:** add its API key to `.env`, restart the server, and select that provider in the UI.
+- **Ollama has no model:** run `ollama pull llama3.2`, or wait for `ollama-init` to finish in Docker.
+- **A scanned PDF has no useful text:** install the OCR requirements for a Python run, confirm `OCR_ENABLED=true`, and check the scan quality.
+- **The answer says there is not enough information:** confirm the document appears in the list, clear any document filters, and check that the document contains the answer. The chatbot is designed to avoid guessing when retrieval finds weak evidence.
 
 ## Providers
 
