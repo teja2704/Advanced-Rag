@@ -1,0 +1,5 @@
+# Optional: read scanned PDFs and images. Needs Python 3.9-3.12 (onnxruntime wheels). Included in the Docker image.
+rapidocr-onnxruntime>=1.3
+pypdfium2>=4.30
+pillow>=10.0
+numpy>=1.24

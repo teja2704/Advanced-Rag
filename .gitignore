@@ -1,0 +1,28 @@
+# Credentials and local settings
+.env
+.env.*
+!.env.example
+
+# Runtime data, indexes, uploaded files, backups, and generated secret
+data/*
+!data/documents/
+data/documents/*
+!data/documents/.gitkeep
+
+# Python and local tooling
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Evaluation data may contain private questions
+evaluation/questions.json
+
+# Private keys / secret directories
+*.pem
+*.p12
+*.pfx
+*.key
+secrets/
+.secrets/
+# Generated distribution artifacts
+.dist/

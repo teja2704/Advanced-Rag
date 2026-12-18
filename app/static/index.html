@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Advanced RAG Chatbot</title>
+<style>
+  :root { --bg:#fff; --fg:#1f2328; --muted:#6b7280; --line:#e5e7eb; --accent:#4f46e5; --bubble:#f3f4f6; --ok:#15803d; --warn:#b45309; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#16181d; --fg:#e6e8eb; --muted:#9aa1ac; --line:#2a2e36; --accent:#818cf8; --bubble:#232730; --ok:#4ade80; --warn:#fbbf24; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; height:100vh; display:flex; font-family:system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  aside { width:300px; border-right:1px solid var(--line); padding:16px; overflow:auto; flex-shrink:0; }
+  aside h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:18px 0 8px; }
+  aside h2:first-child { margin-top:0; }
+  select, input[type=text], input[type=password] { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); font-size:13px; margin-bottom:6px; }
+  .hint { font-size:12px; color:var(--muted); }
+  .doc { display:flex; align-items:center; gap:6px; font-size:13px; padding:6px 0; border-bottom:1px solid var(--line); }
+  .doc label { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+  .doc button { background:none; border:none; color:var(--muted); cursor:pointer; }
+  main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #log { flex:1; overflow:auto; padding:20px; }
+  .msg { max-width:780px; margin:0 auto 14px; padding:10px 14px; border-radius:10px; background:var(--bubble); line-height:1.5; }
+  .msg .text { white-space:pre-wrap; }
+  .msg.user { background:var(--accent); color:#fff; margin-left:auto; max-width:560px; }
+  details { margin-top:8px; font-size:12px; color:var(--muted); }
+  details summary { cursor:pointer; }
+  .snip { margin:4px 0 8px 12px; padding-left:8px; border-left:2px solid var(--line); white-space:pre-wrap; }
+  .cited { color:var(--ok); font-weight:600; }
+  .flag { color:var(--warn); }
+  .live { font-size:12px; color:var(--muted); margin-top:6px; }
+  form#form { display:flex; gap:8px; padding:14px; border-top:1px solid var(--line); }
+  form#form input { flex:1; margin:0; padding:10px 12px; font-size:14px; }
+  .btn { padding:10px 16px; border:none; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; font-size:14px; }
+  .btn.ghost { background:none; color:var(--muted); border:1px solid var(--line); padding:6px 10px; font-size:12px; }
+  label.btn { display:block; text-align:center; }
+  #login { position:fixed; inset:0; background:var(--bg); display:flex; align-items:center; justify-content:center; z-index:10; }
+  #login form { width:300px; }
+  #login h1 { font-size:20px; margin:0 0 16px; }
+  #login .err { color:#dc2626; font-size:13px; min-height:18px; margin-bottom:8px; }
+  [hidden] { display:none !important; }
+  @media (max-width:700px){ aside{display:none;} }
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <form id="loginform">
+    <h1>Sign in</h1>
+    <input id="lu" type="text" placeholder="Username" autocomplete="username">
+    <input id="lp" type="password" placeholder="Password" autocomplete="current-password">
+    <div class="err" id="lerr"></div>
+    <button class="btn" style="width:100%">Sign in</button>
+  </form>
+</div>
+<aside>
+  <h2>Account</h2>
+  <div class="hint"><span id="user">local mode</span> <button class="btn ghost" id="logout" hidden>Log out</button></div>
+  <h2>Model</h2>
+  <select id="provider"></select>
+  <input id="model" type="text" list="models" placeholder="Model (blank = provider default)">
+  <datalist id="models"></datalist>
+  <div class="hint" id="phint"></div>
+  <h2>Knowledge base</h2>
+  <label class="btn">Upload PDF / Word / TXT / MD / image<input id="file" type="file" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg" hidden></label>
+  <div class="hint" style="margin-top:6px">Tick documents to search only those. None ticked = search all.</div>
+  <div id="docs"></div>
+</aside>
+<main>
+  <div id="log"><div class="msg"><div class="text">Upload a document, pick a model, then ask me about it.</div></div></div>
+  <form id="form">
+    <input id="q" type="text" placeholder="Ask a question…" autocomplete="off">
+    <button class="btn" id="send">Send</button>
+  </form>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const log = $('log');
+let history = [], providers = [], selected = new Set(), controller = null;
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function scroll() { log.scrollTop = log.scrollHeight; }
+function addMsg(role, text) {
+  const m = el('div', 'msg ' + role); const t = el('div', 'text', text); m.appendChild(t);
+  log.appendChild(m); scroll(); return {box: m, text: t};
+}
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('login required'); }
+  return r;
+}
+
+// ---------------------------------------------------------------- auth
+function showLogin() { $('login').hidden = false; $('lu').focus(); }
+$('loginform').onsubmit = async e => {
+  e.preventDefault(); $('lerr').textContent = '';
+  const r = await fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({username: $('lu').value, password: $('lp').value})});
+  if (!r.ok) { $('lerr').textContent = (await r.json()).detail || 'Login failed'; return; }
+  $('lp').value = ''; $('login').hidden = true; history = []; boot();
+};
+$('logout').onclick = async () => { await fetch('/api/logout', {method:'POST'}); history = []; log.innerHTML = ''; showLogin(); };
+
+async function boot() {
+  const me = await (await fetch('/api/me')).json();
+  if (me.auth_required && !me.authenticated) return showLogin();
+  $('user').textContent = me.auth_required ? 'Signed in as ' + me.user : 'local mode (no login)';
+  $('logout').hidden = !me.auth_required;
+  await Promise.all([loadProviders(), loadDocs()]);
+}
+
+// ---------------------------------------------------------------- providers + documents
+async function loadProviders() {
+  const j = await (await api('/api/providers')).json(); providers = j.providers;
+  $('provider').innerHTML = '';
+  providers.forEach(p => { const o = el('option', '', p.label + (p.configured ? '' : ' (not configured)')); o.value = p.name; $('provider').appendChild(o); });
+  $('provider').value = j.default; updateProvider();
+}
+function updateProvider() {
+  const p = providers.find(x => x.name === $('provider').value); if (!p) return;
+  $('model').placeholder = p.default_model ? 'default: ' + p.default_model : 'Enter a model name';
+  $('models').innerHTML = ''; p.models.forEach(m => { const o = el('option'); o.value = m; $('models').appendChild(o); });
+  $('phint').textContent = p.configured ? '' : 'Add the API key to .env and restart the server.';
+}
+$('provider').onchange = updateProvider;
+
+async function loadDocs() {
+  const docs = await (await api('/api/documents')).json(); $('docs').innerHTML = '';
+  const names = new Set(docs.map(d => d.name));
+  selected.forEach(n => { if (!names.has(n)) selected.delete(n); });
+  docs.forEach(d => {
+    const row = el('div', 'doc');
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = selected.has(d.name); cb.id = 'cb-' + d.name;
+    cb.onchange = () => cb.checked ? selected.add(d.name) : selected.delete(d.name);
+    const lab = el('label', '', `${d.name} (${d.chunks})`); lab.htmlFor = cb.id; lab.title = d.name;
+    const del = el('button', '', '✕'); del.title = 'Delete';
+    del.onclick = async () => { await api('/api/documents/' + encodeURIComponent(d.name), {method:'DELETE'}); loadDocs(); };
+    row.append(cb, lab, del); $('docs').appendChild(row);
+  });
+}
+
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('file', f);
+  const note = addMsg('bot', 'Indexing ' + f.name + '… (scanned files take longer: OCR)');
+  try {
+    const r = await api('/api/upload', {method:'POST', body: fd}); const j = await r.json();
+    note.text.textContent = r.ok ? `Indexed ${j.name} (${j.chunks} chunks).` : 'Upload failed: ' + j.detail;
+  } catch (err) { note.text.textContent = 'Upload failed: ' + err.message; }
+  e.target.value = ''; loadDocs();
+};
+
+// ---------------------------------------------------------------- chat (streamed)
+function renderExtras(box, ev) {
+  if (ev.sources && ev.sources.length) {
+    const det = el('details'); det.appendChild(el('summary', '', `Sources (${ev.sources.length})`));
+    ev.sources.forEach(s => {
+      const label = `[${s.id}] ${s.source}` + (s.page ? ` · p.${s.page}` : '') + (s.heading ? ` · ${s.heading}` : '');
+      det.appendChild(el('div', s.cited ? 'cited' : '', label + (s.cited ? ' ✓ cited' : '')));
+      if (s.flagged) det.appendChild(el('div', 'flag', '⚠ contains text that looks like instructions; treated as data'));
+      det.appendChild(el('div', 'snip', s.text));
+    });
+    box.appendChild(det);
+  }
+  if (ev.trace) {
+    const det = el('details'); det.appendChild(el('summary', '', 'Pipeline'));
+    ev.trace.forEach(t => det.appendChild(el('div', '', '• ' + t)));
+    box.appendChild(det);
+  }
+}
+
+function setBusy(busy) { $('send').textContent = busy ? 'Stop' : 'Send'; $('send').type = busy ? 'button' : 'submit'; }
+$('send').onclick = () => { if (controller) controller.abort(); };
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('q').value.trim(); if (!text || controller) return;
+  $('q').value = ''; addMsg('user', text);
+  const bot = addMsg('bot', ''); const live = el('div', 'live', 'Working…'); bot.box.appendChild(live);
+  controller = new AbortController(); setBusy(true);
+  const body = {message: text, history, provider: $('provider').value, model: $('model').value.trim() || null,
+                sources: selected.size ? [...selected] : null};
+  let answer = '', finished = false;
+  try {
+    const r = await api('/api/chat/stream', {method:'POST', headers:{'Content-Type':'application/json'},
+                                             body: JSON.stringify(body), signal: controller.signal});
+    if (!r.ok) { bot.text.textContent = 'Error: ' + ((await r.json()).detail || r.status); live.remove(); return; }
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    while (true) {
+      const {value, done} = await reader.read(); if (done) break;
+      buf += dec.decode(value, {stream: true}); let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (!chunk.startsWith('data: ')) continue;
+        const ev = JSON.parse(chunk.slice(6));
+        if (ev.type === 'step') live.textContent = ev.text;
+        else if (ev.type === 'token') { answer += ev.text; bot.text.textContent = answer; scroll(); }
+        else if (ev.type === 'done') { finished = true; live.remove(); bot.text.textContent = ev.answer; answer = ev.answer; renderExtras(bot.box, ev); }
+        else if (ev.type === 'error') { finished = true; live.remove(); bot.text.textContent = 'Error: ' + ev.message; answer = ''; }
+      }
+    }
+    if (finished && answer) history.push({role:'user', content:text}, {role:'assistant', content:answer});
+  } catch (err) {
+    live.remove();
+    if (err.name === 'AbortError') bot.text.textContent = (answer ? answer + ' ' : '') + '[stopped]';
+    else if (err.message !== 'login required') bot.text.textContent = 'Error: ' + err.message;
+  } finally { controller = null; setBusy(false); scroll(); }
+};
+boot();
+</script>
+</body>
+</html>

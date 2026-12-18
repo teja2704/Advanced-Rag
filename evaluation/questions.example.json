@@ -1,0 +1,7 @@
+[
+  {"question": "What is the refund window?", "expected_sources": ["policy.pdf"], "expected_page": 2,
+   "must_include": ["30 days"]},
+  {"question": "Which product code is the 12V charger?", "expected_sources": ["catalog.md"],
+   "must_include": ["XK-7731"]},
+  {"question": "Who won the 1998 World Cup?", "expected_sources": []}
+]
