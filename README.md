@@ -143,6 +143,8 @@ docker compose up -d --build --no-deps app
 
 View app logs with `docker compose logs -f app`. Stop the containers with `docker compose down`; the named data volumes remain available for the next start. Docker installs the OCR dependencies in the image. GPU access is optional; Ollama can run on CPU, though local model speed depends on your hardware.
 
+Compose binds the app and Ollama ports to localhost. They are not directly exposed to other devices or the public internet. For a public deployment, use an HTTPS reverse proxy, configure hashed `USERS`, set a persistent `SECRET_KEY`, and set `COOKIE_SECURE=true`.
+
 ### 4. Open the chat page
 
 Open [http://localhost:8000](http://localhost:8000). The page loads the configured providers and your indexed documents. If login is enabled, sign in first; see [Login](#login-optional). The app creates its data directory automatically.
