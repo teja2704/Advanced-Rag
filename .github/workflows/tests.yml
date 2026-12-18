@@ -12,8 +12,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      DATA_DIR: ${{ runner.temp }}/advanced-rag-ci-data
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -30,6 +28,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-ocr.txt
       - name: Run tests
+        env:
+          DATA_DIR: ${{ runner.temp }}/advanced-rag-ci-data
         run: python -m pytest -q
       - name: Validate local Docker Compose
         run: docker compose config --quiet
